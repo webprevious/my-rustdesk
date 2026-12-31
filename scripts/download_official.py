@@ -112,6 +112,10 @@ def download_file(ver: str, filename: str, dest: Path) -> None:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="下载 RustDesk 官方基础安装包")
     parser.add_argument(
         "--target",

@@ -130,6 +130,10 @@ def upload_one_asset(
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     cnb_token = os.environ.get("CNB_TOKEN", "").strip()
     cnb_repo = os.environ.get("CNB_REPO", "").strip() or DEFAULT_CNB_REPO
     tag_name = os.environ.get("TAG_NAME", "").strip()

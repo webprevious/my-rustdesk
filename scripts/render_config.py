@@ -237,6 +237,10 @@ def export_github_env(cfg: dict[str, str]) -> None:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="同步 client/config.json 配置到所有打包脚本")
     parser.add_argument("--check", action="store_true", help="仅检查是否有文件未同步，不写入修改")
     parser.add_argument("--github-env", action="store_true", help="将非敏感版本变量写入 GITHUB_ENV")
