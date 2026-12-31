@@ -1,0 +1,16 @@
+#!/bin/bash
+# 安装前：写日志、结束旧进程，避免替换 /Applications/RustDesk.app 失败
+LOG=/var/log/rustdesk-pkg-postinstall.log
+ALT=/tmp/rustdesk-pkg-install.log
+touch "$LOG" 2>/dev/null || LOG="$ALT"
+{
+  echo "===== $(date) preinstall start ====="
+  /bin/pkill -f "/Applications/RustDesk.app" 2>/dev/null || true
+  /bin/sleep 1
+  if [ -d /Applications/RustDesk.app ]; then
+    echo "removing old /Applications/RustDesk.app"
+    /bin/rm -rf /Applications/RustDesk.app
+  fi
+  echo "===== preinstall done ====="
+} >>"$LOG" 2>&1
+exit 0

@@ -1,0 +1,36 @@
+# 敏感凭据与本机配置（严禁提交到公开仓库）
+info.txt
+.cnb-release.local.json
+.cnb-sync-cache/
+
+# 网站静态资源、SSL 证书私钥与服务器部署脚本（不纳入客户端构建仓库）
+wwwroot/
+wwwroot.zip
+deploy/
+
+# 构建输出与临时文件
+dist/
+build/
+__pycache__/
+*.pyc
+*.part
+.DS_Store
+Thumbs.db
+
+# 官方二进制安装包与本地打包产物（CI 构建时自动从 RustDesk 官方 Release 拉取）
+*.exe
+*.dmg
+*.pkg
+*.zip
+*.bak
+*.dll
+*.nupkg
+
+# 旧版 IExpress / .NET 2.0 历史遗留文件（已被 Inno Setup 替代）
+client/sfx/all/
+client/sfx/win7/
+client/sfx/net20ref/
+client/sfx/Setup*.cs
+client/sfx/setup.sed
+client/sfx/app*.manifest
+client/sfx/install.cmd

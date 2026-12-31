@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>RustDesk 远程协助</title>
+    <organization>com.rustdesk.custom</organization>
+    <domains enable_localSystem="true"/>
+    <options customize="always" require-scripts="true" rootVolumeOnly="true" hostArchitectures="x86_64,arm64"/>
+    <installation-check script="installationCheck();"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="10.14"/>
+        </allowed-os-versions>
+    </volume-check>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <script>
+<![CDATA[
+function safeSysctl(name) {
+    try {
+        var val = system.sysctl(name);
+        return (val === undefined || val === null) ? null : val;
+    } catch (e) {
+        return null;
+    }
+}
+
+// 第一步：识别芯片（先判 Apple Silicon，兼容原生 arm64 与 Rosetta 2 转译环境，再判 Intel）
+function detectArch() {
+    var arm64 = safeSysctl('hw.optional.arm64');
+    if (arm64 == 1 || String(arm64) === '1') {
+        return 'arm64';
+    }
+    var translated = safeSysctl('sysctl.proc_translated');
+    if (translated == 1 || String(translated) === '1') {
+        return 'arm64';
+    }
+    var cputype = safeSysctl('hw.cputype');
+    if (cputype == 16777228 || String(cputype) === '16777228') {
+        return 'arm64';
+    }
+    var brand = safeSysctl('machdep.cpu.brand_string');
+    if (brand !== null && String(brand).indexOf('Apple') !== -1) {
+        return 'arm64';
+    }
+    var machine = safeSysctl('hw.machine');
+    if (machine !== null) {
+        var mLower = String(machine).toLowerCase();
+        if (mLower.indexOf('arm64') !== -1 || mLower.indexOf('aarch64') !== -1) {
+            return 'arm64';
+        }
+    }
+
+    if (brand !== null && String(brand).indexOf('Intel') !== -1) {
+        return 'intel';
+    }
+    if (machine !== null) {
+        var m = String(machine).toLowerCase();
+        if (m === 'x86_64' || m === 'i386') {
+            return 'intel';
+        }
+    }
+    if (cputype == 7 || cputype == 16777223 || String(cputype) === '7' || String(cputype) === '16777223') {
+        return 'intel';
+    }
+
+    return 'unknown';
+}
+
+// 第二步：识别系统版本（优先 ProductVersion，异常时回退 kern.osproductversion）
+function parseVersionString(raw) {
+    if (raw === undefined || raw === null) {
+        return null;
+    }
+    var s = String(raw);
+    if (!s) {
+        return null;
+    }
+    // 兼容 "12.0"、"12.3.1"、"12.0 Beta"、"15" 等格式
+    var match = s.match(/^\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
+    if (!match) {
+        return null;
+    }
+    var major = parseInt(match[1], 10);
+    var minor = match[2] !== undefined ? parseInt(match[2], 10) : 0;
+    var patch = match[3] !== undefined ? parseInt(match[3], 10) : 0;
+    if (isNaN(major) || isNaN(minor) || isNaN(patch) || major < 10 || major > 99) {
+        return null;
+    }
+    // macOS Big Sur 早期兼容模式可能报 10.16，等价于 11.0
+    if (major === 10 && minor >= 16) {
+        major = 11;
+        minor = 0;
+        patch = 0;
+    }
+    return { major: major, minor: minor, patch: patch, raw: s };
+}
+
+function detectOsVersion() {
+    try {
+        if (system && system.version && system.version.ProductVersion) {
+            var v1 = parseVersionString(system.version.ProductVersion);
+            if (v1 !== null) {
+                return v1;
+            }
+        }
+    } catch (e) {}
+
+    var kernelVer = safeSysctl('kern.osproductversion');
+    if (kernelVer !== null) {
+        var v2 = parseVersionString(kernelVer);
+        if (v2 !== null) {
+            return v2;
+        }
+    }
+    return null;
+}
+
+function versionAtLeast(ver, reqMajor, reqMinor, reqPatch) {
+    if (!ver) {
+        return false;
+    }
+    reqMinor = reqMinor || 0;
+    reqPatch = reqPatch || 0;
+    if (ver.major !== reqMajor) {
+        return ver.major > reqMajor;
+    }
+    if (ver.minor !== reqMinor) {
+        return ver.minor > reqMinor;
+    }
+    return ver.patch >= reqPatch;
+}
+
+function hasRosetta2() {
+    try {
+        return !!(
+            system.files.fileExistsAtPath('/Library/Apple/usr/libexec/oah/libRosettaRuntime') ||
+            system.files.fileExistsAtPath('/Library/Apple/usr/share/rosetta/rosetta') ||
+            system.files.fileExistsAtPath('/usr/libexec/rosetta/runtime')
+        );
+    } catch (e) {
+        return true;
+    }
+}
+
+var _detectCache = null;
+function getDetectInfo() {
+    if (_detectCache !== null) {
+        return _detectCache;
+    }
+    var arch = detectArch();
+    var ver = detectOsVersion();
+    var target = 'manual';
+    var reason = '';
+
+    if (arch === 'unknown') {
+        target = 'manual';
+        reason = '未能识别当前芯片类型（Intel / Apple 芯片）';
+    } else if (ver === null) {
+        target = 'manual';
+        reason = '未能识别当前 macOS 系统版本';
+    } else if (arch === 'intel') {
+        // Intel：>= 11.0 用 1.5.5 x86_64，否则用 1.1.9
+        target = versionAtLeast(ver, 11, 0, 0) ? 'intel' : 'old';
+    } else if (arch === 'arm64') {
+        // M 芯片：>= 12.3 用 1.5.5 aarch64，否则用 1.5.5 x86_64
+        target = versionAtLeast(ver, 12, 3, 0) ? 'arm' : 'intel';
+    }
+
+    _detectCache = {
+        arch: arch,
+        ver: ver,
+        target: target,
+        reason: reason
+    };
+    try {
+        system.log('[RustDesk PKG] arch=' + arch + ' ver=' + (ver ? ver.raw : 'null') + ' target=' + target);
+    } catch (e) {}
+    return _detectCache;
+}
+
+function installationCheck() {
+    var info = getDetectInfo();
+    if (info.target === 'manual') {
+        my.result.title = '请手动选择安装版本';
+        my.result.message = '自动检测异常（' + info.reason + '）。\n\n请点击“继续”，在下一步“自定安装”列表中手动勾选适合这台 Mac 的 1 个版本后再安装：\n• RustDesk 1.5.5（M 芯片，macOS 12.3+）\n• RustDesk 1.5.5（Intel 芯片 / M 芯片低于 12.3）\n• RustDesk 1.1.9（Intel 老系统 10.14 / 10.15）';
+        my.result.type = 'Warning';
+        return false;
+    }
+    if (info.arch === 'arm64' && info.target === 'intel' && !hasRosetta2()) {
+        my.result.title = '提示：将安装 x86_64 兼容版';
+        my.result.message = '检测到当前为 Apple 芯片，但系统版本（' + info.ver.raw + '）低于 macOS 12.3，将自动为您安装 RustDesk 1.5.5（Intel 兼容版）。\n\n运行该版本需要 Rosetta 2（当前未检测到）。若安装后无法打开，请在终端运行 softwareupdate --install-rosetta 或将系统升级至 macOS 12.3 及以上。';
+        my.result.type = 'Warning';
+        return false;
+    }
+    return true;
+}
+
+function autoSelect(id) {
+    return getDetectInfo().target === id;
+}
+
+function isChoiceChecked(id) {
+    try {
+        return !!(choices && choices[id] && choices[id].selected);
+    } catch (e) {
+        return false;
+    }
+}
+
+// 互斥单选：每次最多只能勾选 1 个版本；取消当前勾选后可切换其他版本
+function canSelectChoice(id) {
+    if (isChoiceChecked(id)) {
+        return true;
+    }
+    var ids = ['arm', 'intel', 'old'];
+    for (var i = 0; i < ids.length; i++) {
+        if (ids[i] !== id && isChoiceChecked(ids[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+]]>
+    </script>
+    <choices-outline>
+        <line choice="arm"/>
+        <line choice="intel"/>
+        <line choice="old"/>
+    </choices-outline>
+    <choice id="arm"
+            title="RustDesk 1.5.5（M 芯片 / Apple 芯片）"
+            description="适用于 Apple M 系列芯片且 macOS 12.3 及以上系统（aarch64 原生版）。如需切换其他版本，请先取消当前勾选。"
+            visible="true"
+            start_selected="autoSelect('arm')"
+            enabled="canSelectChoice('arm')">
+        <pkg-ref id="com.rustdesk.custom.arm"/>
+    </choice>
+    <choice id="intel"
+            title="RustDesk 1.5.5（Intel 芯片 / M 芯片低于 12.3）"
+            description="适用于 Intel 芯片 macOS 11.0+，以及 Apple 芯片低于 macOS 12.3（x86_64，M 芯片需 Rosetta 2）。如需切换其他版本，请先取消当前勾选。"
+            visible="true"
+            start_selected="autoSelect('intel')"
+            enabled="canSelectChoice('intel')">
+        <pkg-ref id="com.rustdesk.custom.intel"/>
+    </choice>
+    <choice id="old"
+            title="RustDesk 1.1.9（Intel 老系统 10.14 / 10.15）"
+            description="适用于 Intel 芯片 macOS 10.14 / 10.15 老系统兼容版。如需切换其他版本，请先取消当前勾选。"
+            visible="true"
+            start_selected="autoSelect('old')"
+            enabled="canSelectChoice('old')">
+        <pkg-ref id="com.rustdesk.custom.old"/>
+    </choice>
+    <pkg-ref id="com.rustdesk.custom.arm" version="1.5.5" onConclusion="none" auth="Root">Component-arm.pkg</pkg-ref>
+    <pkg-ref id="com.rustdesk.custom.intel" version="1.5.5" onConclusion="none" auth="Root">Component-intel.pkg</pkg-ref>
+    <pkg-ref id="com.rustdesk.custom.old" version="1.1.9" onConclusion="none" auth="Root">Component-old.pkg</pkg-ref>
+</installer-gui-script>

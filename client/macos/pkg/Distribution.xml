@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>RustDesk 远程协助</title>
+    <organization>com.rustdesk.custom</organization>
+    <domains enable_localSystem="true"/>
+    <options customize="never" require-scripts="true" hostArchitectures="ARCH_PLACEHOLDER"/>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <choices-outline>
+        <line choice="main"/>
+    </choices-outline>
+    <choice id="main" visible="false">
+        <pkg-ref id="PKG_ID_PLACEHOLDER"/>
+    </choice>
+    <pkg-ref id="PKG_ID_PLACEHOLDER" version="1.5.5" onConclusion="none">Component.pkg</pkg-ref>
+</installer-gui-script>

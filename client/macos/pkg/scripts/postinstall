@@ -1,0 +1,272 @@
+#!/bin/bash
+# rustdesk-pkg-postinstall v6 — 兼容 1.5.5 与 1.1.9（10.14/10.15 老系统）
+# v5+：1.1.9 不加载 loginwindow 域代理（抓不到用户桌面，远程黑屏）
+# v6 ：1.1.9 的 plist 只声明 Aqua 会话，防止开机时被 launchd 自动拉进 loginwindow 域
+# 差异：1.1.9 无 service 守护二进制、不支持 --config、配置文件为 RustDesk.toml
+LOG=/var/log/rustdesk-pkg-postinstall.log
+ALT=/tmp/rustdesk-pkg-install.log
+touch "$LOG" 2>/dev/null || LOG="$ALT"
+touch "$LOG" 2>/dev/null || LOG=/dev/null
+log() { echo "[RustDesk PKG] $*"; }
+exec >>"$LOG" 2>&1 || true
+echo "===== $(date) postinstall start (pid $$) v6 ====="
+/usr/bin/logger -t RustDeskPKG "postinstall start v6"
+
+HOST="111.228.54.106"
+KEY="ILOoo4oixP0L93k4jEKFnXvMsI6K+9NL1AArESkb5bU="
+ALLOW_IDS="500841411,217154298,242858664,365879337,34219835,342370931,117678878,341157559,313484663,489824325,247555552,76141631,61741074,13570484,134222114,448199152,37465756,315784129"
+
+APP=/Applications/RustDesk.app
+if [ ! -d "$APP" ]; then
+  log "警告：$APP 不存在，跳过配置（可稍后运行 Fix-RustDesk-Server.command）"
+  echo "===== postinstall aborted (no app) ====="
+  exit 0
+fi
+
+BIN="$APP/Contents/MacOS/RustDesk"
+[ -x "$BIN" ] || BIN="$APP/Contents/MacOS/rustdesk"
+SVC_BIN="$APP/Contents/MacOS/service"
+[ -x "$SVC_BIN" ] || SVC_BIN=""
+
+VER="$(/usr/bin/defaults read "$APP/Contents/Info" CFBundleShortVersionString 2>/dev/null || true)"
+OLD=0
+case "$VER" in
+  1.0.*|1.1.*) OLD=1 ;;
+esac
+log "version=$VER old=$OLD bin=$BIN svc=$SVC_BIN"
+
+/usr/bin/xattr -dr com.apple.quarantine "$APP" >/dev/null 2>&1 || true
+/usr/sbin/chown -R root:wheel "$APP"
+
+write_one_toml() {
+  local dest="$1"
+  mkdir -p "$(dirname "$dest")"
+  cat >"$dest" <<EOF
+rendezvous_server = '${HOST}:21116'
+nat_type = 1
+serial = 0
+
+[options]
+custom-rendezvous-server = '${HOST}'
+relay-server = '${HOST}'
+key = '${KEY}'
+id-whitelist = '${ALLOW_IDS}'
+allow-remote-config-modification = 'N'
+EOF
+  chmod 644 "$dest"
+}
+
+# 打洞开关在 RustDesk_local.toml，画质默认在 RustDesk_default.toml
+# 有则替换、无则插入到 [options] 表内；文件不存在则创建
+upsert_toml_opt() {
+  local file="$1" key="$2" val="$3"
+  /bin/mkdir -p "$(/usr/bin/dirname "$file")"
+  local line="${key} = '${val}'"
+  if [ ! -f "$file" ]; then
+    { echo '[options]'; echo "$line"; } > "$file"
+    return 0
+  fi
+  local tmp="${file}.tmp.$$"
+  /usr/bin/awk -v k="$key" -v l="$line" '
+    {
+      if ($0 ~ /^\[/) {
+        if (inopt && !done) { print l; done=1 }
+        inopt = ($0 == "[options]")
+      }
+      if (inopt && !done && $0 ~ ("^[[:space:]]*" k "[[:space:]]*=")) { print l; done=1; next }
+      print
+    }
+    END {
+      if (!done) {
+        if (inopt) print l
+        else { print "[options]"; print l }
+      }
+    }
+  ' "$file" > "$tmp" && /bin/mv "$tmp" "$file"
+}
+
+# 1.2 起读 RustDesk2.toml，1.1.9 读 RustDesk.toml；两份都写，内容一致
+write_rustdesk_toml() {
+  local dir="$1"
+  write_one_toml "$dir/RustDesk2.toml"
+  write_one_toml "$dir/RustDesk.toml"
+}
+
+lock_dir_tomls() {
+  /bin/chmod 444 "$1/RustDesk2.toml" "$1/RustDesk.toml" "$1/RustDesk_local.toml" "$1/RustDesk_default.toml" 2>/dev/null || true
+}
+
+CONSOLE_USER="$(/usr/bin/stat -f%Su /dev/console 2>/dev/null || true)"
+case "$CONSOLE_USER" in
+  ""|root|loginwindow) CONSOLE_USER="" ;;
+esac
+
+USER_HOME=""
+USER_ID=""
+PREF_DIR=""
+if [ -n "$CONSOLE_USER" ]; then
+  USER_HOME="$(/usr/bin/dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | /usr/bin/awk '{print $2}')"
+  [ -z "$USER_HOME" ] && USER_HOME="/Users/$CONSOLE_USER"
+  USER_ID="$(/usr/bin/id -u "$CONSOLE_USER" 2>/dev/null || true)"
+  PREF_DIR="$USER_HOME/Library/Preferences/com.carriez.RustDesk"
+  write_rustdesk_toml "$PREF_DIR"
+  /usr/sbin/chown -R "$CONSOLE_USER":staff "$PREF_DIR" 2>/dev/null || true
+fi
+
+ROOT_PREF=/var/root/Library/Preferences/com.carriez.RustDesk
+mkdir -p "$ROOT_PREF"
+write_rustdesk_toml "$ROOT_PREF"
+upsert_toml_opt "$ROOT_PREF/RustDesk_local.toml" enable-udp-punch Y
+upsert_toml_opt "$ROOT_PREF/RustDesk_local.toml" enable-ipv6-punch Y
+upsert_toml_opt "$ROOT_PREF/RustDesk_default.toml" image_quality low
+upsert_toml_opt "$ROOT_PREF/RustDesk_default.toml" view_style adaptive
+/usr/sbin/chown root:wheel "$ROOT_PREF/RustDesk2.toml" "$ROOT_PREF/RustDesk.toml" 2>/dev/null || true
+lock_dir_tomls "$ROOT_PREF"
+
+# ---- 后台守护：1.5.5 有独立 service 二进制，1.1.9 没有 ----
+if [ -n "$SVC_BIN" ]; then
+/usr/bin/tee /Library/LaunchDaemons/com.carriez.RustDesk_service.plist >/dev/null <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.carriez.RustDesk_service</string>
+    <key>AssociatedBundleIdentifiers</key>
+    <string>com.carriez.rustdesk</string>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>1</integer>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Applications/RustDesk.app/Contents/MacOS/service</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>WorkingDirectory</key>
+    <string>/Applications/RustDesk.app/Contents/MacOS/</string>
+    <key>StandardErrorPath</key>
+    <string>/var/log/rustdesk_service.err</string>
+    <key>StandardOutPath</key>
+    <string>/var/log/rustdesk_service.out</string>
+</dict>
+</plist>
+PLIST
+else
+  log "1.1.9 无 service 二进制，跳过 LaunchDaemon（并清理可能残留）"
+  /bin/launchctl bootout system/com.carriez.RustDesk_service >/dev/null 2>&1 || true
+  /bin/rm -f /Library/LaunchDaemons/com.carriez.RustDesk_service.plist
+fi
+
+# ---- 用户会话代理（--server，两个版本都支持；注意 1.1.9 二进制名为小写）----
+# 1.5.5：允许 LoginWindow+Aqua（有根服务协调，登录前可远程）
+# 1.1.9：只允许 Aqua，否则 launchd 会在登录界面阶段自动拉起一个抓不到桌面的实例（黑屏）
+if [ "$OLD" = "1" ]; then
+  SESSION_TYPES='        <string>Aqua</string>'
+else
+  SESSION_TYPES='        <string>LoginWindow</string>
+        <string>Aqua</string>'
+fi
+
+/usr/bin/tee /Library/LaunchAgents/com.carriez.RustDesk_server.plist >/dev/null <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.carriez.RustDesk_server</string>
+    <key>AssociatedBundleIdentifiers</key>
+    <string>com.carriez.rustdesk</string>
+    <key>LimitLoadToSessionType</key>
+    <array>
+$SESSION_TYPES
+    </array>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+        <key>AfterInitialDemand</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>1</integer>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>ProgramArguments</key>
+    <array>
+        <string>$BIN</string>
+        <string>--server</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Applications/RustDesk.app/Contents/MacOS/</string>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+</dict>
+</plist>
+PLIST
+
+/bin/chmod 644 /Library/LaunchAgents/com.carriez.RustDesk_server.plist
+/usr/sbin/chown root:wheel /Library/LaunchAgents/com.carriez.RustDesk_server.plist
+[ -f /Library/LaunchDaemons/com.carriez.RustDesk_service.plist ] && {
+  /bin/chmod 644 /Library/LaunchDaemons/com.carriez.RustDesk_service.plist
+  /usr/sbin/chown root:wheel /Library/LaunchDaemons/com.carriez.RustDesk_service.plist
+}
+
+/bin/pkill -f "/Applications/RustDesk.app" >/dev/null 2>&1 || true
+/bin/sleep 1
+
+# --config 仅新版支持；1.1.9 不支持，调用会以 root 拉起 GUI，必须跳过
+if [ -n "$PREF_DIR" ] && [ "$OLD" = "0" ]; then
+  /bin/chmod u+w "$PREF_DIR/RustDesk2.toml" >/dev/null 2>&1 || true
+  "$BIN" --config "host=${HOST},key=${KEY},relay=${HOST}," >/tmp/rustdesk-pkg-config.log 2>&1 || true
+  /bin/sleep 2
+fi
+
+if [ -n "$PREF_DIR" ]; then
+  write_rustdesk_toml "$PREF_DIR"
+  upsert_toml_opt "$PREF_DIR/RustDesk_local.toml" enable-udp-punch Y
+  upsert_toml_opt "$PREF_DIR/RustDesk_local.toml" enable-ipv6-punch Y
+  upsert_toml_opt "$PREF_DIR/RustDesk_default.toml" image_quality low
+  upsert_toml_opt "$PREF_DIR/RustDesk_default.toml" view_style adaptive
+  lock_dir_tomls "$PREF_DIR"
+  /bin/cp -f "$PREF_DIR/RustDesk2.toml" "$ROOT_PREF/RustDesk2.toml" 2>/dev/null || true
+  /bin/cp -f "$PREF_DIR/RustDesk.toml" "$ROOT_PREF/RustDesk.toml" 2>/dev/null || true
+  /bin/cp -f "$PREF_DIR/RustDesk_local.toml" "$ROOT_PREF/RustDesk_local.toml" 2>/dev/null || true
+  /bin/cp -f "$PREF_DIR/RustDesk_default.toml" "$ROOT_PREF/RustDesk_default.toml" 2>/dev/null || true
+  lock_dir_tomls "$ROOT_PREF"
+fi
+
+load_service() {
+  local plist="$1"
+  local label="$2"
+  local domain="${3:-system}"
+  /bin/launchctl bootout "${domain}/${label}" >/dev/null 2>&1 || true
+  if /bin/launchctl bootstrap "$domain" "$plist" 2>/dev/null; then
+    return 0
+  fi
+  /bin/launchctl load -w "$plist" 2>/dev/null || true
+}
+
+if [ -f /Library/LaunchDaemons/com.carriez.RustDesk_service.plist ]; then
+  load_service /Library/LaunchDaemons/com.carriez.RustDesk_service.plist com.carriez.RustDesk_service system
+  /bin/launchctl kickstart -k system/com.carriez.RustDesk_service >/dev/null 2>&1 || true
+fi
+
+if [ -n "$CONSOLE_USER" ] && [ -n "$USER_ID" ]; then
+  load_service /Library/LaunchAgents/com.carriez.RustDesk_server.plist com.carriez.RustDesk_server "gui/$USER_ID"
+  if [ "$OLD" = "0" ]; then
+    # 1.5.5：有根服务协调，loginwindow 域代理用于登录前远程
+    load_service /Library/LaunchAgents/com.carriez.RustDesk_server.plist com.carriez.RustDesk_server loginwindow
+  else
+    # 1.1.9：无根服务协调，loginwindow 域进程抓不到用户桌面（黑屏），必须清掉
+    log "1.1.9：跳过 loginwindow 域代理（避免黑屏）"
+    /bin/launchctl bootout loginwindow/com.carriez.RustDesk_server >/dev/null 2>&1 || true
+  fi
+  /usr/bin/sudo -u "$CONSOLE_USER" /usr/bin/open "$APP" >/dev/null 2>&1 || true
+fi
+
+log "安装完成，服务器：${HOST}（版本 ${VER}）"
+echo "===== postinstall done ====="
+/usr/bin/logger -t RustDeskPKG "postinstall done"
+exit 0

@@ -1,0 +1,20 @@
+#!/bin/bash
+# Double-click installer app — runs the same logic as Install-RustDesk.command
+BUNDLE_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+PKG_DIR="$(dirname "$BUNDLE_DIR")"
+SCRIPT="$PKG_DIR/Install-RustDesk.command"
+
+osascript <<APPLESCRIPT 2>/dev/null || true
+display dialog "即将安装 RustDesk，并自动连接到维护服务器。\n\n安装过程中需要输入一次本机开机密码。" buttons {"取消", "继续"} default button "继续" with title "RustDesk 安装"
+APPLESCRIPT
+if [ $? -ne 0 ]; then
+  exit 0
+fi
+
+if [ ! -f "$SCRIPT" ]; then
+  osascript -e 'display alert "找不到 Install-RustDesk.command，请把整个压缩包解压到同一文件夹。" as critical'
+  exit 1
+fi
+
+chmod +x "$SCRIPT" 2>/dev/null || true
+exec /bin/bash "$SCRIPT"
