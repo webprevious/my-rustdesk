@@ -165,11 +165,20 @@ jobs:
           else
             gh release create "$TAG_NAME" release-assets/* --repo "${{ github.repository }}" --title "RustDesk 远程协助 $TAG_NAME" --notes-file release-notes.md
           fi
-      - name: Sync installers to CNB Release
+      - name: Sync installers to CNB Release & update homepage
         env:
           TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
           ASSETS_DIR: release-assets
           NOTES_FILE: release-notes.md
           CNB_REPO: ${{ secrets.CNB_REPO || 'xiaoguo2015/macos-download' }}
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
-        run: python3 -u scripts/ci_sync_cnb.py
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PASSWORD: ${{ secrets.DEPLOY_PASSWORD }}
+          DEPLOY_REMOTE_INDEX: ${{ secrets.DEPLOY_REMOTE_INDEX || '/opt/www/html/index.html' }}
+          DEPLOY_VERIFY_URL: ${{ secrets.DEPLOY_VERIFY_URL || 'https://111.228.54.106/' }}
+        run: |
+          if [ -n "$DEPLOY_HOST" ] && [ -n "$DEPLOY_PASSWORD" ]; then
+            python3 -m pip install --quiet paramiko
+          fi
+          python3 -u scripts/ci_sync_cnb.py

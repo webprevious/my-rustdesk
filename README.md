@@ -25,6 +25,11 @@ python scripts/render_config.py
 | --- | --- | --- |
 | `CNB_TOKEN` | Secret（**发布到 CNB 必填**） | 腾讯 CNB API Token |
 | `CNB_REPO` | Secret（可选） | 默认 `xiaoguo2015/macos-download` |
+| `DEPLOY_HOST` | Secret（自动更新首页必填） | 服务器 SSH 主机地址（如 `111.228.54.106`） |
+| `DEPLOY_USER` | Secret（可选） | 服务器 SSH 用户名（默认 `root`） |
+| `DEPLOY_PASSWORD` | Secret（自动更新首页必填） | 服务器 SSH 密码 |
+| `DEPLOY_REMOTE_INDEX` | Secret（可选） | 远程首页路径（默认 `/opt/www/html/index.html`） |
+| `DEPLOY_VERIFY_URL` | Secret（可选） | 上线后校验 URL（默认 `https://111.228.54.106/`） |
 | `RUSTDESK_HOST` | Secret / Variable（可选） | 覆盖自建服务器地址 |
 | `RUSTDESK_KEY` | Secret / Variable（可选） | 覆盖服务器公钥 |
 | `RUSTDESK_ALLOW_IDS` | Secret / Variable（可选） | 覆盖白名单 ID（逗号分隔） |
